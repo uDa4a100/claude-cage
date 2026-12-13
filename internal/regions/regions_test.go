@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/uda4a/claude-cage/internal/config"
+	"github.com/uDa4a100/claude-cage/internal/config"
 )
 
 func TestNextResetDublin(t *testing.T) {

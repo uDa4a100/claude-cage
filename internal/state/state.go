@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/uda4a/claude-cage/internal/proc"
+	"github.com/uDa4a100/claude-cage/internal/proc"
 )
 
 type State struct {

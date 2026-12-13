@@ -21,7 +21,7 @@
 
 ```sh
 sudo apt install -y golang-go git
-git clone https://github.com/uda4a/claude-cage.git
+git clone https://github.com/uDa4a100/claude-cage.git
 cd claude-cage
 sudo bash debian/install.sh
 ```

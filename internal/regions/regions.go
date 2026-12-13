@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/uda4a/claude-cage/internal/config"
+	"github.com/uDa4a100/claude-cage/internal/config"
 )
 
 type Info struct {

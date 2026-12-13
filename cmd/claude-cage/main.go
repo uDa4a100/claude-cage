@@ -14,14 +14,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/uda4a/claude-cage/internal/cage"
-	"github.com/uda4a/claude-cage/internal/chatlog"
-	"github.com/uda4a/claude-cage/internal/config"
-	"github.com/uda4a/claude-cage/internal/netcheck"
-	"github.com/uda4a/claude-cage/internal/proc"
-	"github.com/uda4a/claude-cage/internal/regions"
-	"github.com/uda4a/claude-cage/internal/state"
-	"github.com/uda4a/claude-cage/internal/vpn"
+	"github.com/uDa4a100/claude-cage/internal/cage"
+	"github.com/uDa4a100/claude-cage/internal/chatlog"
+	"github.com/uDa4a100/claude-cage/internal/config"
+	"github.com/uDa4a100/claude-cage/internal/netcheck"
+	"github.com/uDa4a100/claude-cage/internal/proc"
+	"github.com/uDa4a100/claude-cage/internal/regions"
+	"github.com/uDa4a100/claude-cage/internal/state"
+	"github.com/uDa4a100/claude-cage/internal/vpn"
 )
 
 const version = "0.1.0"
