@@ -1,0 +1,16 @@
+[Unit]
+Description=claude-cage opencode region supervisor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/claude-cage run -config /etc/claude-cage/config.json
+WorkingDirectory=/etc/claude-cage
+Restart=on-failure
+RestartSec=10
+StateDirectory=claude-cage
+Environment=CAGE_CONFIG=/etc/claude-cage/config.json
+
+[Install]
+WantedBy=multi-user.target
