@@ -20,34 +20,63 @@
 ## Установка на Debian 13
 
 ```sh
-sudo apt install -y golang-go git make
+sudo apt install -y golang-go git
 git clone https://github.com/uda4a/claude-cage.git
 cd claude-cage
-make build            # bin/claude-cage (linux/amd64)
-sudo make install     # /usr/local/bin/claude-cage + systemd unit
-sudo cp examples/config.json /etc/claude-cage/config.json
-sudo nano /etc/claude-cage/config.json
-sudo systemctl enable --now claude-cage
+sudo bash debian/install.sh
 ```
+
+Скрипт собирает бинарь, кладёт его в `/usr/local/bin`, создаёт `/etc/claude-cage`,
+`/var/lib/claude-cage`, `/var/log/claude-cage`, ставит systemd-юнит и обёртку запуска opencode.
+Дальше:
+
+```sh
+nano /etc/claude-cage/config.json
+claude-cage doctor -config /etc/claude-cage/config.json
+systemctl enable --now claude-cage
+```
+
+Сервис работает под root — ему нужен доступ к VPN-клиенту.
+
+Эквивалент вручную: `make linux && sudo make install`.
 
 ## Конфиг
 
 Смотри `examples/config.json`. Ключевое:
 
 - `rotation` + `start_region` — порядок регионов.
+- `vpn` — `auto` (по умолчанию: mullvad → protonvpn → wireguard, что найдено в PATH), `none` или явное имя бэкенда.
 - `regions[].tz` — пояс региона (сброс считается по нему).
-- `regions[].switch_cmd` — команда смены региона (`mullvad`, `wg-quick`, `protonvpn`, прокси-скрипт — что есть). Пустая строка = переключение не нужно (домашний регион).
-- `regions[].country_codes` — какие страны IP допустимы после переключения. Пусто = не проверять.
+- `regions[].switch_cmd` — ручная команда смены региона; пустая = авто-команда из `vpn` по `country_codes`.
+- `regions[].country_codes` — какие страны IP допустимы после переключения. Пусто = не проверять (домашний регион).
 - `opencode.cmd` — как запускается сессия. Рекомендуется обёртка, читающая `$CAGE_RESUME_FILE` (см. `examples/start-with-resume.sh`).
 - `chat_log.path` — JSONL чат-лога; `tail_messages`, `max_chars` — сколько контекста тащить в новую сессию.
 - `detect` — проба квоты и шаблоны лимита в логах.
 - `detect.cooldown_sec` — сколько регион считается «выжатым» после лимита (по умолчанию 900).
+
+Авто-команды: mullvad — `mullvad relay set location <cc> && mullvad connect`; protonvpn — `protonvpn connect --cc <CC>`; wireguard — down всех `/etc/wireguard/*.conf` и up первого конфига с кодом страны (`*ie*.conf`).
+
+## Проверка перед запуском
+
+```sh
+claude-cage doctor -config /etc/claude-cage/config.json
+```
+
+Проверяет: конфиг, доступность opencode, чат-лог (сколько записей), найденный VPN-бэкенд,
+текущую страну по IP, занятость порта и живую квоту (429 → «free limit exhausted»).
+Код выхода 1, если что-то критично не так.
+
+## Защита от двойного запуска
+
+`run` и `switch` берут PID-lock в `state/cage.pid`; второй экземпляр завершается с понятной ошибкой.
+Стихийно оставшийся lock от убитого процесса подхватывается автоматически (проверка живости PID).
 
 ## Команды
 
 ```sh
 claude-cage clocks   # пояса, локальное время, следующий сброс по каждому региону
 claude-cage status   # текущий регион/сессия/pid + путь журнала
+claude-cage doctor   # проверка окружения/квоты перед запуском
 claude-cage preview  # что будет отправлено как resume в новую сессию
 claude-cage switch ie  # вручную: стоп → смена → проверка страны
 claude-cage run      # супервизор (то, что запускает systemd)

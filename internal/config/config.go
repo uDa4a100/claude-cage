@@ -53,6 +53,7 @@ type Config struct {
 	Regions        []Region `json:"regions"`
 	Rotation       []string `json:"rotation"`
 	StartRegion    string   `json:"start_region"`
+	VPN            string   `json:"vpn"`
 	Opencode       Opencode `json:"opencode"`
 	ChatLog        ChatLog  `json:"chat_log"`
 	Detect         Detect   `json:"detect"`
@@ -108,6 +109,9 @@ func (c *Config) applyDefaults(baseDir string) {
 	}
 	if c.StartRegion == "" && len(c.Rotation) > 0 {
 		c.StartRegion = c.Rotation[0]
+	}
+	if c.VPN == "" {
+		c.VPN = "auto"
 	}
 	if c.Opencode.StopGraceS <= 0 {
 		c.Opencode.StopGraceS = 20
@@ -176,6 +180,11 @@ func (c *Config) validate() error {
 	}
 	if len(c.Opencode.Cmd) == 0 {
 		return fmt.Errorf("config: opencode.cmd is empty")
+	}
+	switch c.VPN {
+	case "auto", "none", "mullvad", "protonvpn", "wireguard":
+	default:
+		return fmt.Errorf("config: vpn must be auto|none|mullvad|protonvpn|wireguard, got %q", c.VPN)
 	}
 	return nil
 }

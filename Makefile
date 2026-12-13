@@ -21,10 +21,10 @@ fmt:
 	gofmt -l -w .
 
 install: linux
-	install -d /usr/local/bin
+	install -d /usr/local/bin /etc/claude-cage /var/lib/claude-cage /var/log/claude-cage
 	install -m 0755 $(BINARY)-linux-amd64 /usr/local/bin/claude-cage
-	install -d /etc/claude-cage /var/log/claude-cage
-	[ -f /etc/claude-cage/config.json ] || cp examples/config.json /etc/claude-cage/config.json
+	install -m 0755 examples/start-with-resume.sh /usr/local/bin/start-with-resume.sh
+	[ -f /etc/claude-cage/config.json ] || install -m 0644 examples/config.json /etc/claude-cage/config.json
 	install -m 0644 debian/claude-cage.service /etc/systemd/system/claude-cage.service
 	systemctl daemon-reload
 

@@ -23,6 +23,7 @@ import (
 	"github.com/uda4a/claude-cage/internal/proc"
 	"github.com/uda4a/claude-cage/internal/regions"
 	"github.com/uda4a/claude-cage/internal/state"
+	"github.com/uda4a/claude-cage/internal/vpn"
 )
 
 type Cage struct {
@@ -30,6 +31,8 @@ type Cage struct {
 	log      *log.Logger
 	st       *state.Store
 	patterns []*regexp.Regexp
+	vpn      *vpn.Backend
+	vpnErr   error
 
 	mu      sync.Mutex
 	cmd     *exec.Cmd
@@ -45,6 +48,12 @@ func New(cfg *config.Config, logger *log.Logger) (*Cage, error) {
 		return nil, fmt.Errorf("open state: %w", err)
 	}
 	c := &Cage{cfg: cfg, log: logger, st: st}
+	c.vpn, c.vpnErr = vpn.Detect(cfg.VPN)
+	if c.vpn != nil {
+		logger.Printf("vpn backend: %s (%s)", c.vpn.Kind, c.vpn.Bin)
+	} else if cfg.VPN != "none" {
+		logger.Printf("vpn backend not available: %v", c.vpnErr)
+	}
 	for _, p := range cfg.Detect.Patterns {
 		re, err := regexp.Compile("(?i)" + regexp.QuoteMeta(p))
 		if err != nil {
@@ -172,7 +181,8 @@ func (c *Cage) pickNext(rot []config.Region, cur int, exhausted map[string]time.
 }
 
 // SwitchTo applies the region switch command (when force or mismatch) and
-// verifies the exit country before any session is started.
+// verifies the exit country before any session is started. When a region has
+// no explicit switch_cmd, the auto-detected VPN backend is used.
 func (c *Cage) SwitchTo(ctx context.Context, regionID string, force bool) error {
 	r, err := c.cfg.RegionByID(regionID)
 	if err != nil {
@@ -187,25 +197,66 @@ func (c *Cage) SwitchTo(ctx context.Context, regionID string, force bool) error 
 		c.log.Printf("exit country %q does not match region %s, switching", got, r.ID)
 		force = true
 	}
-	if force {
-		c.st.Journal("region_switch_begin", map[string]any{"region": r.ID, "cmd": r.SwitchCmd})
-		if strings.TrimSpace(r.SwitchCmd) != "" {
-			if err := runShell(ctx, r.SwitchCmd); err != nil {
-				c.st.Journal("region_switch_failed", map[string]any{"region": r.ID, "error": err.Error()})
-				return fmt.Errorf("switch cmd: %w", err)
-			}
+
+	cmd := r.SwitchCmd
+	if force && cmd == "" && len(r.CountryCodes) > 0 {
+		if c.vpn == nil {
+			return fmt.Errorf("region %s needs a switch but no vpn backend is available: %v (install a vpn, set vpn or switch_cmd)",
+				r.ID, c.vpnErr)
 		}
-	}
-	if len(r.CountryCodes) > 0 {
-		timeout := time.Duration(c.cfg.VerifyTimeoutS) * time.Second
-		got, err := netcheck.WaitCountry(ctx, r.VerifyURL, r.CountryCodes, timeout)
+		cmd, err = c.vpn.Command(r.CountryCodes[0])
 		if err != nil {
-			c.st.Journal("region_verify_failed", map[string]any{"region": r.ID, "error": err.Error(), "country": got})
 			return err
 		}
-		c.st.Journal("region_switch_ok", map[string]any{"region": r.ID, "country": got})
-	} else {
-		c.st.Journal("region_switch_ok", map[string]any{"region": r.ID, "country": "unchecked"})
+	}
+
+	attempts := 1
+	if force {
+		attempts = 2
+	}
+	var lastErr error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		if force {
+			c.st.Journal("region_switch_begin", map[string]any{
+				"region": r.ID, "cmd": cmd, "attempt": attempt, "force": true,
+			})
+			if cmd != "" {
+				if err := runShell(ctx, cmd); err != nil {
+					lastErr = fmt.Errorf("switch cmd: %w", err)
+					c.st.Journal("region_switch_failed", map[string]any{
+						"region": r.ID, "error": lastErr.Error(), "attempt": attempt,
+					})
+					if attempt < attempts {
+						c.log.Printf("switch %s failed (attempt %d), retrying: %v", r.ID, attempt, lastErr)
+						continue
+					}
+					return lastErr
+				}
+			}
+		}
+		if len(r.CountryCodes) > 0 {
+			timeout := time.Duration(c.cfg.VerifyTimeoutS) * time.Second
+			got, verr := netcheck.WaitCountry(ctx, r.VerifyURL, r.CountryCodes, timeout)
+			if verr != nil {
+				lastErr = verr
+				c.st.Journal("region_verify_failed", map[string]any{
+					"region": r.ID, "error": verr.Error(), "country": got, "attempt": attempt,
+				})
+				if attempt < attempts {
+					c.log.Printf("verify %s failed (attempt %d), retrying: %v", r.ID, attempt, verr)
+					continue
+				}
+				return verr
+			}
+			c.st.Journal("region_switch_ok", map[string]any{"region": r.ID, "country": got, "attempt": attempt})
+		} else {
+			c.st.Journal("region_switch_ok", map[string]any{"region": r.ID, "country": "unchecked"})
+		}
+		lastErr = nil
+		break
+	}
+	if lastErr != nil {
+		return lastErr
 	}
 	c.st.Update(func(s *state.State) {
 		s.CurrentRegion = r.ID
@@ -330,6 +381,9 @@ func (c *Cage) startSession(r config.Region, resume string) error {
 		sessionID, r.ID, cmd.Process.Pid, len(resume))
 	return nil
 }
+
+// Probe exposes the quota probe for the doctor command.
+func (c *Cage) Probe(ctx context.Context) (bool, error) { return c.probe(ctx) }
 
 func (c *Cage) watch(ctx context.Context) string {
 	c.mu.Lock()

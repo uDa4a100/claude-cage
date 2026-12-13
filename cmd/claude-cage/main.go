@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"time"
@@ -15,9 +16,11 @@ import (
 	"github.com/uda4a/claude-cage/internal/cage"
 	"github.com/uda4a/claude-cage/internal/chatlog"
 	"github.com/uda4a/claude-cage/internal/config"
+	"github.com/uda4a/claude-cage/internal/netcheck"
 	"github.com/uda4a/claude-cage/internal/proc"
 	"github.com/uda4a/claude-cage/internal/regions"
 	"github.com/uda4a/claude-cage/internal/state"
+	"github.com/uda4a/claude-cage/internal/vpn"
 )
 
 const version = "0.1.0"
@@ -55,6 +58,8 @@ func main() {
 		statusCmd(cfg)
 	case "preview":
 		previewCmd(cfg)
+	case "doctor":
+		doctorCmd(cfg)
 	case "switch":
 		id := fs.Arg(0)
 		if id == "" {
@@ -81,6 +86,7 @@ usage:
   claude-cage run     [-config path]        supervise opencode, rotate region on limit
   claude-cage clocks  [-config path]        show region clocks and next resets
   claude-cage status  [-config path]        print saved state
+  claude-cage doctor  [-config path]        check config, vpn, chat log, quota, port
   claude-cage preview [-config path]        print resume prompt built from chat log
   claude-cage switch  <region-id>           stop opencode, switch region, verify country
   claude-cage version                       print version
@@ -99,6 +105,16 @@ func newLogger(cfg *config.Config) *log.Logger {
 
 func runCmd(cfg *config.Config) {
 	logger := newLogger(cfg)
+	st, err := state.Open(cfg.StateDir)
+	if err != nil {
+		fatalf("%v", err)
+	}
+	release, err := st.AcquirePIDLock()
+	if err != nil {
+		fatalf("%v", err)
+	}
+	defer release()
+
 	c, err := cage.New(cfg, logger)
 	if err != nil {
 		fatalf("%v", err)
@@ -156,8 +172,98 @@ func previewCmd(cfg *config.Config) {
 	fmt.Print(chatlog.BuildResume(entries, cfg.ChatLog.TailN, cfg.ChatLog.MaxChars, cfg.ChatLog.Template))
 }
 
+func doctorCmd(cfg *config.Config) {
+	fails := 0
+	pass := func(name string, err error) {
+		if err != nil {
+			fails++
+			fmt.Printf("FAIL  %-22s %v\n", name, err)
+			return
+		}
+		fmt.Printf("ok    %-22s\n", name)
+	}
+
+	dirErr := os.MkdirAll(cfg.StateDir, 0o755)
+	tmp := filepath.Join(cfg.StateDir, ".doctor")
+	if dirErr == nil {
+		dirErr = os.WriteFile(tmp, []byte("x"), 0o644)
+		if dirErr == nil {
+			_ = os.Remove(tmp)
+		}
+	}
+	pass("state dir writable", dirErr)
+
+	_, err := exec.LookPath(cfg.Opencode.Cmd[0])
+	pass("opencode binary", err)
+
+	entries, err := chatlog.Tail(cfg.ChatLog.Path, cfg.ChatLog.MaxBytes)
+	if err == nil && len(entries) == 0 {
+		err = fmt.Errorf("no entries in %s", cfg.ChatLog.Path)
+	}
+	pass("chat log", err)
+	if err == nil {
+		fmt.Printf("      entries: %d\n", len(entries))
+	}
+
+	if cfg.VPN == "none" {
+		fmt.Println("ok    vpn backend           disabled by config")
+	} else {
+		b, verr := vpn.Detect(cfg.VPN)
+		pass("vpn backend", verr)
+		if b != nil {
+			fmt.Printf("      backend: %s\n", b.Kind)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	if len(cfg.Regions) > 0 {
+		cur, verr := netcheck.Country(ctx, cfg.Regions[0].VerifyURL)
+		pass("ip country check", verr)
+		if verr == nil {
+			fmt.Printf("      current country: %s\n", cur)
+		}
+	}
+
+	if cfg.Opencode.Port > 0 && !proc.PortFree(cfg.Opencode.Port) {
+		pass("opencode port", fmt.Errorf("port %d is busy", cfg.Opencode.Port))
+	} else {
+		pass("opencode port", nil)
+	}
+
+	c, err := cage.New(cfg, log.New(io.Discard, "", 0))
+	if err == nil {
+		limited, perr := c.Probe(ctx)
+		switch {
+		case perr != nil:
+			fmt.Printf("warn  %-22s %v\n", "quota probe", perr)
+		case limited:
+			fmt.Println("warn  quota probe            free limit exhausted right now")
+		default:
+			fmt.Println("ok    quota probe            model responds")
+		}
+	}
+
+	fmt.Println()
+	if fails > 0 {
+		fmt.Printf("%d check(s) failed\n", fails)
+		os.Exit(1)
+	}
+	fmt.Println("all checks passed")
+}
+
 func switchCmd(cfg *config.Config, id string) {
 	logger := newLogger(cfg)
+	st, err := state.Open(cfg.StateDir)
+	if err != nil {
+		fatalf("%v", err)
+	}
+	release, err := st.AcquirePIDLock()
+	if err != nil {
+		fatalf("supervisor is running, use `systemctl stop claude-cage` first: %v", err)
+	}
+	defer release()
+
 	c, err := cage.New(cfg, logger)
 	if err != nil {
 		fatalf("%v", err)
