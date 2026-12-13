@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/uda4a/claude-cage/internal/cage"
@@ -33,7 +34,29 @@ func main() {
 	cmd := os.Args[1]
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	cfgPath := fs.String("config", defaultConfigPath(), "path to config.json")
-	_ = fs.Parse(os.Args[2:])
+
+	var switchID string
+	if cmd == "switch" {
+		args := os.Args[2:]
+		for i := 0; i < len(args); i++ {
+			a := args[i]
+			switch {
+			case a == "-config" || a == "--config":
+				if i+1 < len(args) {
+					*cfgPath = args[i+1]
+					i++
+				}
+			case strings.HasPrefix(a, "-config=") || strings.HasPrefix(a, "--config="):
+				*cfgPath = strings.TrimPrefix(strings.TrimPrefix(a, "--config="), "-config=")
+			default:
+				if switchID == "" {
+					switchID = a
+				}
+			}
+		}
+	} else {
+		_ = fs.Parse(os.Args[2:])
+	}
 
 	if cmd == "version" {
 		fmt.Println("claude-cage", version)
@@ -61,11 +84,10 @@ func main() {
 	case "doctor":
 		doctorCmd(cfg)
 	case "switch":
-		id := fs.Arg(0)
-		if id == "" {
+		if switchID == "" {
 			fatalf("usage: claude-cage switch [-config path] <region-id>")
 		}
-		switchCmd(cfg, id)
+		switchCmd(cfg, switchID)
 	default:
 		usage()
 		os.Exit(2)
