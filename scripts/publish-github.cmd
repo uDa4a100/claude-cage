@@ -16,7 +16,7 @@ if errorlevel 1 (
 gh auth status >nul 2>nul
 if errorlevel 1 (
   echo Signing in to GitHub (a browser window will open)...
-  gh auth login
+  gh auth login --hostname github.com --git-protocol https --web
   if errorlevel 1 (
     echo login failed
     pause
